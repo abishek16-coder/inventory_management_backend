@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Inventory Management</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#f6f4ef;color:#1c1a17}
+header{background:#173f35;color:#fff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header h1{font-size:20px;margin:0}main{max-width:1000px;margin:0 auto;padding:16px}
+.card{background:#fff;border:1px solid #e3ddd2;border-radius:12px;padding:16px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}.stat b{font-size:24px;display:block}
+input,textarea,select{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;margin:4px 0 10px;font:inherit}
+button{background:#173f35;color:#fff;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;font:inherit;min-height:44px}
+button.alt{background:#fff;color:#173f35;border:1px solid #173f35}button.danger{background:#9b2c2c}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.muted{color:#6b655a}.low{color:#9b2c2c;font-weight:700}
+.price{font-size:18px;font-weight:700}.hidden{display:none}#msg{padding:10px 0;font-weight:600}
+table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+</style></head><body>
+<header><h1>📦 Inventory Management</h1><div class="row"><span id="who"></span><button id="logout" class="alt hidden">Logout</button></div></header>
+<main><div id="msg" role="status"></div>
+<section id="auth" class="card"><h2 id="authTitle">Login</h2>
+<label id="nameWrap" class="hidden">Name<input id="name" autocomplete="name"></label>
+<label>Email<input id="email" type="email" autocomplete="email"></label>
+<label>Password<input id="password" type="password" autocomplete="current-password"></label>
+<div class="row"><button id="authBtn">Login</button><button id="toggleAuth" class="alt">New here? Register</button></div></section>
+<div id="app" class="hidden">
+<section class="card"><div class="stats" id="stats"></div></section>
+<section class="card"><h2 id="formTitle">Add product</h2>
+<input id="pid" type="hidden">
+<label>Product name<input id="pname"></label>
+<div class="row"><label style="flex:1">Price ₹<input id="pprice" type="number" min="0" step="0.01"></label>
+<label style="flex:1">Quantity<input id="pqty" type="number" min="0" step="1"></label>
+<label style="flex:1">Category<input id="pcat" placeholder="General"></label></div>
+<label>Description<textarea id="pdesc" rows="2"></textarea></label>
+<div class="row"><button id="save">Save product</button><button id="cancelEdit" class="alt hidden">Cancel edit</button></div></section>
+<section class="card"><h2>Products</h2><input id="search" placeholder="Search products…"><div id="products" class="grid"></div><p id="empty" class="muted hidden">No products yet. Add your first product above.</p></section>
+<section class="card"><h2>Cart &amp; sale</h2><div id="cart"></div><div class="row"><b id="cartTotal"></b><button id="checkout">Record sale</button></div></section>
+<section class="card"><h2>Sales history</h2><div id="sales"></div></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);let token=localStorage.getItem('inv_token')||'',cart={},products=[],register=false;
+const msg=t=>$('msg').textContent=t;
+async function api(path,method='GET',body){const r=await fetch('/api/v1/'+path,{method,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||'Request failed');return d}
+$('toggleAuth').onclick=()=>{register=!register;$('authTitle').textContent=register?'Register':'Login';$('authBtn').textContent=register?'Register':'Login';$('nameWrap').classList.toggle('hidden',!register);$('toggleAuth').textContent=register?'Already have account? Login':'New here? Register'};
+$('authBtn').onclick=async()=>{try{const d=await api(register?'auth/register':'auth/login','POST',{name:$('name').value,email:$('email').value,password:$('password').value});token=d.token;localStorage.setItem('inv_token',token);$('who').textContent=d.user.name;show()}catch(e){msg(e.message)}};
+$('logout').onclick=()=>{token='';localStorage.removeItem('inv_token');location.reload()};
+function show(){$('auth').classList.add('hidden');$('app').classList.remove('hidden');$('logout').classList.remove('hidden');load()}
+async function load(){try{const kw=encodeURIComponent($('search').value);[products]=await Promise.all([api('products?keyword='+kw)]);const s=await api('stats');const sales=await api('sales');
+$('stats').innerHTML=[['Products',s.products],['Total stock',s.totalStock],['Stock value','₹'+s.stockValue],['Low stock',s.lowStock],['Sales',s.sales],['Revenue','₹'+s.revenue]].map(x=>`<div class="stat"><b>${x[1]}</b>${x[0]}</div>`).join('');
+$('empty').classList.toggle('hidden',products.length>0);
+$('products').innerHTML=products.map(p=>`<div class="card" style="margin:0"><b>${esc(p.name)}</b> <span class="muted">${esc(p.category)}</span><div class="price">₹${p.price}</div><div class="${p.quantity<=5?'low':''}">Stock: ${p.quantity}${p.quantity<=5?' (low)':''}</div><p class="muted">${esc(p.description||'')}</p><div class="row"><button onclick="addCart('${p.id}')">Add to cart</button><button class="alt" onclick="stock('${p.id}',1)">+1</button><button class="alt" onclick="stock('${p.id}',-1)">−1</button><button class="alt" onclick="editP('${p.id}')">Edit</button><button class="danger" onclick="delP('${p.id}')">Delete</button></div></div>`).join('');
+$('sales').innerHTML=sales.length?'<table><tr><th>Date</th><th>Items</th><th>Total</th></tr>'+sales.map(s=>`<tr><td>${new Date(s.createdAt).toLocaleString()}</td><td>${s.items.map(i=>esc(i.name)+' ×'+i.quantity).join(', ')}</td><td>₹${s.saleValue}</td></tr>`).join('')+'</table>':'<p class="muted">No sales yet.</p>';renderCart()}catch(e){msg(e.message)}}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('search').oninput=load;
+$('save').onclick=async()=>{const body={name:$('pname').value,price:Number($('pprice').value),quantity:Number($('pqty').value),category:$('pcat').value,description:$('pdesc').value};try{if($('pid').value)await api('products/'+$('pid').value,'PUT',body);else await api('products','POST',body);msg('Product saved');clearForm();load()}catch(e){msg(e.message)}};
+function clearForm(){$('pid').value='';['pname','pprice','pqty','pcat','pdesc'].forEach(i=>$(i).value='');$('formTitle').textContent='Add product';$('cancelEdit').classList.add('hidden')}
+$('cancelEdit').onclick=clearForm;
+window.editP=id=>{const p=products.find(x=>x.id===id);$('pid').value=p.id;$('pname').value=p.name;$('pprice').value=p.price;$('pqty').value=p.quantity;$('pcat').value=p.category;$('pdesc').value=p.description;$('formTitle').textContent='Edit product';$('cancelEdit').classList.remove('hidden');scrollTo(0,0)};
+window.delP=async id=>{if(confirm('Delete this product?')){await api('products/'+id,'DELETE');load()}};
+window.stock=async(id,d)=>{try{await api(`products/${id}/stock`,'POST',{delta:d});load()}catch(e){msg(e.message)}};
+window.addCart=id=>{cart[id]=(cart[id]||0)+1;renderCart()};
+function renderCart(){const lines=Object.entries(cart).map(([id,q])=>{const p=products.find(x=>x.id===id);return p?{p,q}:null}).filter(Boolean);
+$('cart').innerHTML=lines.length?lines.map(({p,q})=>`<div class="row"><span style="flex:1">${esc(p.name)} × ${q} — ₹${p.price*q}</span><button class="alt" onclick="cart['${p.id}']--;if(cart['${p.id}']<1)delete cart['${p.id}'];renderCart()">−</button></div>`).join(''):'<p class="muted">Cart is empty.</p>';
+$('cartTotal').textContent='Total: ₹'+lines.reduce((a,{p,q})=>a+p.price*q,0)}
+$('checkout').onclick=async()=>{try{const d=await api('sales','POST',{items:Object.entries(cart).map(([productId,quantity])=>({productId,quantity}))});msg('Sale recorded: ₹'+d.sale.saleValue);cart={};load()}catch(e){msg(e.message)}};
+if(token){api('stats').then(show).catch(()=>{token='';localStorage.removeItem('inv_token')})}
+</script></body></html>
